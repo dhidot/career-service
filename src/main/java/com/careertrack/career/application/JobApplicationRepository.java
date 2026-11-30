@@ -1,19 +1,51 @@
 package com.careertrack.career.application;
 
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Every query takes the owner explicitly. There is intentionally no
- * "find by id" without an owner: a record of another user must behave
- * exactly like a missing one (404).
+ * owner-less lookup: a record of another user must behave exactly like a
+ * missing one (404).
  */
-public interface JobApplicationRepository extends JpaRepository<JobApplication, UUID> {
+public interface JobApplicationRepository
+        extends JpaRepository<JobApplication, UUID>, JpaSpecificationExecutor<JobApplication> {
 
-    Page<JobApplication> findByOwnerUserIdAndArchivedAtIsNull(UUID ownerUserId, Pageable pageable);
+    Optional<JobApplication> findByIdAndOwnerUserId(UUID id, UUID ownerUserId);
 
-    Page<JobApplication> findByOwnerUserIdAndArchivedAtIsNotNull(UUID ownerUserId, Pageable pageable);
+    // ------------------------------------------------------------------
+    // Filters for the list endpoint. Predicates are only added when a
+    // filter is present, so no null parameters reach Postgres.
+    // ------------------------------------------------------------------
+
+    static Specification<JobApplication> ownedBy(UUID owner) {
+        return (root, query, cb) -> cb.equal(root.get("ownerUserId"), owner);
+    }
+
+    static Specification<JobApplication> archived(boolean archived) {
+        return (root, query, cb) -> archived
+                ? cb.isNotNull(root.get("archivedAt"))
+                : cb.isNull(root.get("archivedAt"));
+    }
+
+    static Specification<JobApplication> withStatus(ApplicationStatus status) {
+        return (root, query, cb) -> cb.equal(root.get("status"), status);
+    }
+
+    /** Case-insensitive "contains" on company or position; % and _ are literal. */
+    static Specification<JobApplication> matching(String text) {
+        String pattern = "%" + text.toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_") + "%";
+        return (root, query, cb) -> cb.or(
+                cb.like(cb.lower(root.get("companyName")), pattern, '\\'),
+                cb.like(cb.lower(root.get("positionTitle")), pattern, '\\')
+        );
+    }
 }

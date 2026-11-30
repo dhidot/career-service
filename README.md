@@ -50,8 +50,21 @@ Port default **8083**.
 
 | Method | Path | Keterangan |
 |---|---|---|
-| GET | `/api/career/applications?archived=false&page=0&size=20` | Lamaran milik sendiri, aktivitas terbaru dulu. `size` maksimal 100. |
+| GET | `/api/career/applications?archived=&status=&q=&page=&size=` | Lamaran milik sendiri, aktivitas terbaru dulu. `q` mencari di nama perusahaan/posisi (tidak peka huruf besar-kecil; `%` dan `_` dianggap karakter biasa). `size` maksimal 100. |
+| POST | `/api/career/applications` | Buat lamaran. `status` default `WISHLIST`. Pemilik **selalu** dari token. |
+| GET | `/api/career/applications/{id}` | Detail |
+| PUT | `/api/career/applications/{id}` | Ganti semua field yang bisa diedit. Wajib `version`. |
+| PATCH | `/api/career/applications/{id}/status` | Ubah status utama. Wajib `version`. Status apa pun boleh diikuti status apa pun. |
+| POST | `/api/career/applications/{id}/archive` | `{"version":n,"archived":true|false}` |
+| GET | `/api/career/applications/{id}/timeline` | Riwayat (terbaru dulu): `CREATED`, `UPDATED`, `STATUS_CHANGED`, `ARCHIVED`, `UNARCHIVED` |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
+
+Aturan umum:
+- Lamaran milik user lain dibalas **404**, sama seperti yang tidak ada.
+- `version` yang sudah basi (diubah dari tab atau device lain) dibalas **409**.
+- Perubahan yang tidak mengubah apa pun tidak membuat event dan tidak menaikkan versi.
+- Perubahan dan event-nya tersimpan dalam **satu transaksi**.
+- Input tidak valid dibalas **400**, dengan `data` berisi field yang salah.
 
 Format respons sama dengan Auth Service: `{"code": "200", "message": "...", "data": ...}`.
 
