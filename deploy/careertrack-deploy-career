@@ -23,12 +23,21 @@ HEALTH = "http://127.0.0.1:18083/actuator/health/readiness"
 
 os.umask(0o077)
 # Same lock file as the other services: one deployment at a time.
+# Unlike the gateway script, wait for the lock instead of skipping:
+# the other timers also fire every ~2 minutes, and skipping made career
+# collide with them repeatedly (a gateway no-change check holds it ~2 s).
+LOCK_WAIT_SECONDS = 600
 lock = open(STATE / "deploy.lock", "a")
-try:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    print("SKIP: deployment lain sedang berjalan.", flush=True)
-    raise SystemExit(0)
+lock_deadline = time.monotonic() + LOCK_WAIT_SECONDS
+while True:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= lock_deadline:
+            print("SKIP: deployment lain masih berjalan setelah 10 menit.", flush=True)
+            raise SystemExit(0)
+        time.sleep(2)
 
 def log(message):
     print(message, flush=True)

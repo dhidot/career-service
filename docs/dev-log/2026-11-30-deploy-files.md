@@ -73,3 +73,11 @@ Logika skrip gateway sudah terbukti jalan, jadi disalin dengan perubahan minimal
 | Digest perbaikan | SUCCESS |
 
 `docker compose config` juga divalidasi dengan file stub: penggabungan dengan `compose.yaml` dan `compose.auth.yaml` valid, dan tanpa `CAREER_DB_PASSWORD` compose langsung menolak.
+
+---
+
+## Tambahan: menunggu kunci, bukan langsung berhenti
+
+Saat deploy pertama di server, run manual dua kali berhenti dengan `SKIP: deployment lain sedang berjalan`. Journal menunjukkan timer gateway mulai **pada detik yang sama** dan memegang kunci bersama sekitar 2 detik untuk cek `NO CHANGE`. Karena semua timer berulang setiap ±2 menit, timer yang langsung menyerah bisa terus berpapasan dengan timer lain.
+
+Skrip career sekarang **menunggu** kunci dilepas (cek setiap 2 detik, maksimal 10 menit) sebelum menyerah. Dites: pemegang kunci menahan 5 detik, skrip menunggu sekitar 6 detik lalu lanjut normal. Skrip gateway tidak diubah.
