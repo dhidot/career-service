@@ -1,0 +1,11 @@
+[Unit]
+Description=Check CareerTrack Career Service release periodically
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+Unit=careertrack-career-deploy.service
+
+[Install]
+WantedBy=timers.target

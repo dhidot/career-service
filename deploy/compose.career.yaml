@@ -1,0 +1,44 @@
+# career-service on the CareerTrack EC2 host.
+# Installed as /home/ubuntu/careertrack/compose.career.yaml (root, 600).
+#
+# - No public port: only 127.0.0.1:18083 for the deploy health check.
+#   Users reach it through Caddy -> gateway, which verifies tokens AND
+#   the revocation list. career-service alone does not check revocations.
+# - Memory (measured 30 Nov 2026, same JVM flags): ~293 MB RSS idle,
+#   heap 192 MB max -> worst case ~420 MB. mem_limit 512m is the ceiling,
+#   not a reservation.
+# - The deploy script replaces the single "    image:" line with a digest;
+#   keep exactly one line with that indentation.
+services:
+  career:
+    image: ghcr.io/dhidot/career-service:production
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/career_db
+      DB_USERNAME: career_app
+      DB_PASSWORD: ${CAREER_DB_PASSWORD:?Missing career DB password}
+      AUTH_JWKS_URI: http://auth:8081/.well-known/jwks.json
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:+UseSerialGC -Xss512k"
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+    ports:
+      - "127.0.0.1:18083:8083"
+    networks:
+      - database
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  backend:

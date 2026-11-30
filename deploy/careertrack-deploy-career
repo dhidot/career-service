@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+# CD for career-service on the CareerTrack EC2 host.
+# Installed as /usr/local/sbin/careertrack-deploy-career (root, 755) and
+# run by careertrack-career-deploy.timer.
+#
+# Same logic as careertrack-deploy-gateway (shared lock, digest-pinned
+# image, 3 consecutive readiness checks, automatic rollback), plus a
+# first-install mode for when no career container exists yet.
+import fcntl
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path("/home/ubuntu/careertrack")
+CONFIG = ROOT / "compose.career.yaml"
+STATE = Path("/var/lib/careertrack-deploy")
+REPO = "ghcr.io/dhidot/career-service"
+CONTAINER = "careertrack-career-1"
+HEALTH = "http://127.0.0.1:18083/actuator/health/readiness"
+
+os.umask(0o077)
+# Same lock file as the other services: one deployment at a time.
+# Unlike the gateway script, wait for the lock instead of skipping:
+# the other timers also fire every ~2 minutes, and skipping made career
+# collide with them repeatedly (a gateway no-change check holds it ~2 s).
+LOCK_WAIT_SECONDS = 600
+lock = open(STATE / "deploy.lock", "a")
+lock_deadline = time.monotonic() + LOCK_WAIT_SECONDS
+while True:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= lock_deadline:
+            print("SKIP: deployment lain masih berjalan setelah 10 menit.", flush=True)
+            raise SystemExit(0)
+        time.sleep(2)
+
+def log(message):
+    print(message, flush=True)
+
+def run(args, capture=False, timeout=180):
+    return subprocess.run(
+        args, cwd=ROOT, check=True, text=True,
+        stdout=subprocess.PIPE if capture else None,
+        timeout=timeout,
+    ).stdout
+
+def save(path, content):
+    temp = path.with_name(path.name + ".tmp")
+    with open(temp, "w") as output:
+        output.write(content)
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temp, path)
+
+def validate_image(image):
+    pattern = re.escape(REPO) + r"(?::sha-[0-9a-f]{40})?@sha256:[0-9a-f]{64}"
+    if not re.fullmatch(pattern, image):
+        raise RuntimeError("Image harus berasal dari repo Career dan memakai digest.")
+    return image
+
+def set_image(image):
+    validate_image(image)
+    content, count = re.subn(
+        r"(?m)^    image: .+$",
+        "    image: " + image,
+        CONFIG.read_text(),
+    )
+    if count != 1:
+        raise RuntimeError("Struktur compose.career.yaml berubah; deployment dihentikan.")
+    save(CONFIG, content)
+
+COMPOSE = [
+    "docker", "compose",
+    "--project-name", "careertrack",
+    "--project-directory", str(ROOT),
+    "--env-file", str(ROOT / ".env"),
+    "-f", str(ROOT / "compose.yaml"),
+    "-f", str(ROOT / "compose.auth.yaml"),
+    "-f", str(CONFIG),
+]
+
+def start_career():
+    run(COMPOSE + [
+        "up", "-d", "--no-deps", "--no-build",
+        "--pull", "never", "career",
+    ])
+
+def ready():
+    try:
+        response = run([
+            "curl", "--fail", "--silent",
+            "--max-time", "5", HEALTH,
+        ], capture=True, timeout=10)
+        return json.loads(response).get("status") == "UP"
+    except (subprocess.SubprocessError, ValueError):
+        return False
+
+def wait_ready():
+    consecutive = 0
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        consecutive = consecutive + 1 if ready() else 0
+        if consecutive >= 3:
+            return
+        time.sleep(5)
+    raise RuntimeError("Readiness tidak stabil UP dalam 180 detik.")
+
+def current_image():
+    """Image of the running container, or None if it does not exist yet."""
+    result = subprocess.run(
+        ["docker", "inspect", CONTAINER, "--format", "{{.Config.Image}}"],
+        cwd=ROOT, text=True, timeout=30,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    if result.returncode != 0:
+        return None
+    return validate_image(result.stdout.strip())
+
+pending = STATE / "career-pending.json"
+failed = STATE / "career-failed-digest"
+
+def rollback():
+    transaction = json.loads(pending.read_text())
+    previous = validate_image(transaction["previous"])
+    candidate = validate_image(transaction["candidate"])
+    log("ROLLBACK: " + previous)
+    set_image(previous)
+    start_career()
+    wait_ready()
+    save(failed, candidate + "\n")
+    pending.unlink()
+    log("ROLLBACK OK: versi sebelumnya kembali sehat.")
+
+def first_install(candidate):
+    # Nothing to roll back to. A failed install leaves the container in
+    # place for "dc logs career" and marks the digest as failed.
+    log("FIRST INSTALL: " + candidate)
+    run(["docker", "pull", candidate], timeout=300)
+    run(["docker", "image", "inspect", candidate], capture=True)
+    run(COMPOSE + ["config", "--quiet"])
+    set_image(candidate)
+    start_career()
+    try:
+        wait_ready()
+    except BaseException:
+        save(failed, candidate + "\n")
+        log("FAILED: instalasi pertama tidak sehat. Cek: dc logs career")
+        raise
+    save(STATE / "career-last-success.json", json.dumps({
+        "previous": None,
+        "current": candidate,
+        "deployed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }) + "\n")
+    log("SUCCESS: Career terpasang dan readiness stabil UP.")
+
+# Recover an interrupted transaction, e.g. after a reboot.
+if pending.exists():
+    rollback()
+    raise SystemExit(1)
+
+run(["docker", "pull", REPO + ":production"], timeout=300)
+
+digests = json.loads(run([
+    "docker", "image", "inspect", REPO + ":production",
+    "--format", "{{json .RepoDigests}}",
+], capture=True))
+
+candidates = [item for item in digests if item.startswith(REPO + "@")]
+if len(candidates) != 1:
+    raise RuntimeError("Tidak dapat menentukan satu digest Career.")
+
+candidate = validate_image(candidates[0])
+previous = current_image()
+
+if previous is not None and previous.split("@")[-1] == candidate.split("@")[-1]:
+    if not ready():
+        raise RuntimeError("Image tidak berubah, tetapi Career tidak sehat.")
+    log("NO CHANGE: image yang sama sudah berjalan dan sehat.")
+    raise SystemExit(0)
+
+if failed.exists() and failed.read_text().strip() == candidate:
+    log("SKIP: digest ini pernah gagal. Publikasikan versi perbaikan.")
+    raise SystemExit(0)
+
+if previous is None:
+    first_install(candidate)
+    raise SystemExit(0)
+
+if not ready():
+    raise RuntimeError("Career lama belum sehat; deployment baru dibatalkan.")
+
+# Make sure the rollback image is available before replacing the container.
+run(["docker", "pull", previous], timeout=300)
+run(["docker", "pull", candidate], timeout=300)
+run(["docker", "image", "inspect", previous], capture=True)
+run(["docker", "image", "inspect", candidate], capture=True)
+run(COMPOSE + ["config", "--quiet"])
+
+save(pending, json.dumps({
+    "previous": previous,
+    "candidate": candidate,
+}) + "\n")
+
+try:
+    log("DEPLOY: " + candidate)
+    set_image(candidate)
+    start_career()
+    wait_ready()
+    save(STATE / "career-last-success.json", json.dumps({
+        "previous": previous,
+        "current": candidate,
+        "deployed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }) + "\n")
+    pending.unlink()
+    log("SUCCESS: Career memakai image baru dan readiness stabil UP.")
+except BaseException:
+    log("FAILED: mencoba mengembalikan image sebelumnya.")
+    rollback()
+    raise

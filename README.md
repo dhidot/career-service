@@ -68,6 +68,10 @@ Aturan umum:
 
 Format respons sama dengan Auth Service: `{"code": "200", "message": "...", "data": ...}`.
 
+## Deploy
+
+File untuk server production ada di [`deploy/`](deploy/): `compose.career.yaml` (tanpa port publik, hanya `127.0.0.1:18083` untuk health check), skrip CD `careertrack-deploy-career` (digest, readiness 3x, rollback otomatis, mode instalasi pertama), dan unit systemd timer. Server mengunduhnya dengan URL yang dikunci ke satu commit. career-service **harus** di belakang gateway, karena hanya gateway yang menerapkan daftar pencabutan token.
+
 ## Testing
 
 ```bash

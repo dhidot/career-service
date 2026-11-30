@@ -1,0 +1,16 @@
+[Unit]
+Description=CareerTrack Career Service image deployment
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/ubuntu/careertrack
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/sbin/careertrack-deploy-career
+TimeoutStartSec=20min
+UMask=0077
+StandardOutput=journal
+StandardError=journal
