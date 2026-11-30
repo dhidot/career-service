@@ -33,6 +33,25 @@ public interface JobApplicationRepository
             group by a.status""")
     List<StatusCount> countActiveByStatus(@Param("owner") UUID owner);
 
+    /** Every application per status, archived included (for the response rate). */
+    @Query("""
+            select a.status as status, count(a) as total from JobApplication a
+            where a.ownerUserId = :owner
+            group by a.status""")
+    List<StatusCount> countAllByStatus(@Param("owner") UUID owner);
+
+    /**
+     * Sent applications whose applied day (applied_at, else the creation day in
+     * UTC) is on or after {@code since}.
+     */
+    @Query(value = """
+            select count(*) from applications
+            where owner_user_id = :owner
+              and status <> 'WISHLIST'
+              and coalesce(applied_at, cast(created_at at time zone 'UTC' as date)) >= :since""",
+            nativeQuery = true)
+    long countAppliedSince(@Param("owner") UUID owner, @Param("since") java.time.LocalDate since);
+
     interface StatusCount {
         ApplicationStatus getStatus();
 

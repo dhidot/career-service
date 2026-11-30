@@ -63,6 +63,7 @@ Port default **8083**.
 | PUT | `/api/career/applications/{id}/steps/{stepId}` | Ganti field tahap (`name`, `state`, `scheduledAt`, `location`, `note`). Wajib `version`. |
 | DELETE | `/api/career/applications/{id}/steps/{stepId}?version=n` | Hapus tahap |
 | PUT | `/api/career/applications/{id}/steps/order` | `{"stepIds":[...]}` berisi **semua** tahap dalam urutan baru. Daftar yang tidak lengkap atau basi dibalas 409. |
+| GET | `/api/career/dashboard` | Angka halaman Overview: pipeline per status (aktif), aktif / sedang berjalan / offer, dikirim 7 hari terakhir, response rate, agenda 14 hari ke depan (5 teratas + total), 6 aktivitas terakhir |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
 
 Setiap item daftar dan kartu board membawa `progress` (atau `null` kalau belum ada tahap): `kind` (`ACTIVE` = ada tahap berjalan, `NEXT` = menunggu tahap berikutnya, `STOPPED` = ada tahap gagal, `COMPLETE` = semua selesai), `stepName`, `stepIndex`, `done`, `total`. Aturannya sama dengan tracker di web. Ringkasan untuk satu halaman dimuat dengan **satu query**.
