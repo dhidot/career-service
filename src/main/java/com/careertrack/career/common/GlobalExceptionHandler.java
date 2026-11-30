@@ -3,25 +3,64 @@ package com.careertrack.career.common;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
- * Turns invalid input into 400 with the shared envelope instead of 500.
- * Messages are generic: they never echo internal details.
+ * Maps errors to the shared envelope. Messages are client-safe: they name
+ * fields and rules, never internal details or stack traces.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ApiResponse<Void>> api(ApiException ex) {
+        return body(ex.status(), ex.getMessage(), null);
+    }
+
+    /** Invalid request body fields: report which field broke which rule. */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiResponse<Map<String, String>>> invalidBody(MethodArgumentNotValidException ex) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        ex.getBindingResult().getFieldErrors().stream()
+                .sorted(Comparator.comparing(e -> e.getField()))
+                .forEach(e -> errors.putIfAbsent(e.getField(), e.getDefaultMessage()));
+        return body(HttpStatus.BAD_REQUEST, "Invalid request", errors);
+    }
 
     @ExceptionHandler({
             ConstraintViolationException.class,
             HandlerMethodValidationException.class,
             MethodArgumentTypeMismatchException.class
     })
-    public ResponseEntity<ApiResponse<Void>> badRequest(Exception ex) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(new ApiResponse<>("400", "Invalid request parameters", null));
+    public ResponseEntity<ApiResponse<Void>> invalidParameters(Exception ex) {
+        return body(HttpStatus.BAD_REQUEST, "Invalid request parameters", null);
+    }
+
+    /** Malformed JSON or an unknown enum value. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> unreadable(HttpMessageNotReadableException ex) {
+        return body(HttpStatus.BAD_REQUEST, "Malformed request body", null);
+    }
+
+    /** Two concurrent changes that both passed the version check. */
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ApiResponse<Void>> concurrentChange(ObjectOptimisticLockingFailureException ex) {
+        ApiException stale = ApiException.staleVersion();
+        return body(stale.status(), stale.getMessage(), null);
+    }
+
+    private static <T> ResponseEntity<ApiResponse<T>> body(HttpStatus status, String message, T data) {
+        return ResponseEntity.status(status)
+                .body(new ApiResponse<>(String.valueOf(status.value()), message, data));
     }
 }

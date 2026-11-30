@@ -68,4 +68,66 @@ public class JobApplication {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    // ------------------------------------------------------------------
+    // Behaviour. All changes go through these methods so updatedAt and
+    // invariants stay consistent; the service records the matching event.
+    // ------------------------------------------------------------------
+
+    static JobApplication create(UUID ownerUserId, ApplicationDetails details,
+                                 ApplicationStatus status, Instant now) {
+        JobApplication a = new JobApplication();
+        a.id = UUID.randomUUID();
+        a.ownerUserId = ownerUserId;
+        a.apply(details);
+        a.status = status;
+        a.createdAt = now;
+        a.updatedAt = now;
+        return a;
+    }
+
+    /** Replaces the editable fields. Returns false if nothing changed. */
+    boolean updateDetails(ApplicationDetails details, Instant now) {
+        ApplicationDetails current = new ApplicationDetails(
+                companyName, positionTitle, jobUrl, location, workMode, appliedAt);
+        if (current.equals(details)) {
+            return false;
+        }
+        apply(details);
+        updatedAt = now;
+        return true;
+    }
+
+    /** Returns false if the status is already the requested one. */
+    boolean changeStatus(ApplicationStatus newStatus, Instant now) {
+        if (status == newStatus) {
+            return false;
+        }
+        status = newStatus;
+        updatedAt = now;
+        return true;
+    }
+
+    /** Returns false if the archive state is unchanged. */
+    boolean setArchived(boolean archived, Instant now) {
+        if (archived == isArchived()) {
+            return false;
+        }
+        archivedAt = archived ? now : null;
+        updatedAt = now;
+        return true;
+    }
+
+    public boolean isArchived() {
+        return archivedAt != null;
+    }
+
+    private void apply(ApplicationDetails d) {
+        companyName = d.companyName();
+        positionTitle = d.positionTitle();
+        jobUrl = d.jobUrl();
+        location = d.location();
+        workMode = d.workMode();
+        appliedAt = d.appliedAt();
+    }
 }
