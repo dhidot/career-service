@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.List;
 
 import java.util.Locale;
 import java.util.Optional;
@@ -24,6 +25,19 @@ public interface JobApplicationRepository
         extends JpaRepository<JobApplication, UUID>, JpaSpecificationExecutor<JobApplication> {
 
     Optional<JobApplication> findByIdAndOwnerUserId(UUID id, UUID ownerUserId);
+
+    /** Active applications per status, for the board column totals. */
+    @Query("""
+            select a.status as status, count(a) as total from JobApplication a
+            where a.ownerUserId = :owner and a.archivedAt is null
+            group by a.status""")
+    List<StatusCount> countActiveByStatus(@Param("owner") UUID owner);
+
+    interface StatusCount {
+        ApplicationStatus getStatus();
+
+        long getTotal();
+    }
 
     /**
      * Same lookup with SELECT ... FOR UPDATE. Step changes lock the parent

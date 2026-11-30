@@ -3,7 +3,9 @@ package com.careertrack.career.application;
 import com.careertrack.career.common.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,9 +14,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Business rules for applications. Every operation:
@@ -33,7 +38,10 @@ public class ApplicationService {
 
     private final JobApplicationRepository applications;
     private final ApplicationEventRepository events;
+    private final ApplicationStepRepository steps;
     private final Clock clock;
+
+    static final Sort NEWEST_ACTIVITY = Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.desc("id"));
 
     @Transactional(readOnly = true)
     public Page<JobApplication> list(UUID owner, boolean archived, ApplicationStatus status,
@@ -47,6 +55,59 @@ public class ApplicationService {
             spec = spec.and(JobApplicationRepository.matching(query.trim()));
         }
         return applications.findAll(spec, pageable);
+    }
+
+    /**
+     * Step summaries for a set of applications (one page or one board),
+     * loaded with a single query instead of one per card.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, StepProgress> progressOf(UUID owner, List<JobApplication> page) {
+        if (page.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> ids = page.stream().map(JobApplication::getId).toList();
+        Map<UUID, List<ApplicationStep>> byApplication = steps
+                .findByApplicationIdInAndOwnerUserIdOrderByApplicationIdAscPositionAsc(ids, owner)
+                .stream()
+                .collect(Collectors.groupingBy(ApplicationStep::getApplicationId));
+        Map<UUID, StepProgress> result = new java.util.HashMap<>();
+        byApplication.forEach((id, list) -> result.put(id, StepProgress.of(list)));
+        return result;
+    }
+
+    /**
+     * Board of active applications: totals per status from one grouped
+     * count, then the newest {@code perColumn} cards of each non-empty
+     * status, then all their step summaries in one query.
+     */
+    @Transactional(readOnly = true)
+    public BoardResponse board(UUID owner, int perColumn) {
+        Map<ApplicationStatus, Long> totals = new EnumMap<>(ApplicationStatus.class);
+        for (JobApplicationRepository.StatusCount c : applications.countActiveByStatus(owner)) {
+            totals.put(c.getStatus(), c.getTotal());
+        }
+
+        Map<ApplicationStatus, List<JobApplication>> cards = new EnumMap<>(ApplicationStatus.class);
+        PageRequest firstPage = PageRequest.of(0, perColumn, NEWEST_ACTIVITY);
+        for (ApplicationStatus status : totals.keySet()) {
+            Specification<JobApplication> spec = JobApplicationRepository.ownedBy(owner)
+                    .and(JobApplicationRepository.archived(false))
+                    .and(JobApplicationRepository.withStatus(status));
+            cards.put(status, applications.findAll(spec, firstPage).getContent());
+        }
+
+        Map<UUID, StepProgress> progress = progressOf(owner,
+                cards.values().stream().flatMap(List::stream).toList());
+
+        List<BoardResponse.Column> columns = new java.util.ArrayList<>();
+        for (ApplicationStatus status : ApplicationStatus.values()) {
+            List<ApplicationSummary> items = cards.getOrDefault(status, List.of()).stream()
+                    .map(a -> ApplicationSummary.from(a, progress.get(a.getId())))
+                    .toList();
+            columns.add(new BoardResponse.Column(status, totals.getOrDefault(status, 0L), items));
+        }
+        return new BoardResponse(perColumn, columns);
     }
 
     @Transactional(readOnly = true)

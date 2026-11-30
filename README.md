@@ -51,6 +51,7 @@ Port default **8083**.
 | Method | Path | Keterangan |
 |---|---|---|
 | GET | `/api/career/applications?archived=&status=&q=&page=&size=` | Lamaran milik sendiri, aktivitas terbaru dulu. `q` mencari di nama perusahaan/posisi (tidak peka huruf besar-kecil; `%` dan `_` dianggap karakter biasa). `size` maksimal 100. |
+| GET | `/api/career/applications/board?perColumn=50` | Kanban: 7 kolom status (urut), masing-masing `total` + kartu terbaru (maks `perColumn`, 1–100). Tanpa lamaran arsip. |
 | POST | `/api/career/applications` | Buat lamaran. `status` default `WISHLIST`. Pemilik **selalu** dari token. |
 | GET | `/api/career/applications/{id}` | Detail |
 | PUT | `/api/career/applications/{id}` | Ganti semua field yang bisa diedit. Wajib `version`. |
@@ -63,6 +64,8 @@ Port default **8083**.
 | DELETE | `/api/career/applications/{id}/steps/{stepId}?version=n` | Hapus tahap |
 | PUT | `/api/career/applications/{id}/steps/order` | `{"stepIds":[...]}` berisi **semua** tahap dalam urutan baru. Daftar yang tidak lengkap atau basi dibalas 409. |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
+
+Setiap item daftar dan kartu board membawa `progress` (atau `null` kalau belum ada tahap): `kind` (`ACTIVE` = ada tahap berjalan, `NEXT` = menunggu tahap berikutnya, `STOPPED` = ada tahap gagal, `COMPLETE` = semua selesai), `stepName`, `stepIndex`, `done`, `total`. Aturannya sama dengan tracker di web. Ringkasan untuk satu halaman dimuat dengan **satu query**.
 
 State tahap: `PENDING`, `IN_PROGRESS`, `PASSED`, `FAILED`, `SKIPPED`. Tahapan **tidak pernah** mengubah status utama lamaran, dan tidak menaikkan `version` lamaran (hanya `updatedAt`). Riwayat mencatat `STEP_ADDED`, `STEP_UPDATED`, `STEP_STATE_CHANGED`, `STEP_REMOVED`, `STEPS_REORDERED` dengan nama tahap saat kejadian.
 
