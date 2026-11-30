@@ -1,6 +1,7 @@
 package com.careertrack.career.common;
 
 import jakarta.validation.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -57,6 +58,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> concurrentChange(ObjectOptimisticLockingFailureException ex) {
         ApiException stale = ApiException.staleVersion();
         return body(stale.status(), stale.getMessage(), null);
+    }
+
+    /**
+     * A database constraint caught a race the service checks did not (for
+     * example two step inserts). Never leaks the constraint details.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> constraint(DataIntegrityViolationException ex) {
+        return body(HttpStatus.CONFLICT, "The request conflicts with the current data. Reload and try again.", null);
     }
 
     private static <T> ResponseEntity<ApiResponse<T>> body(HttpStatus status, String message, T data) {

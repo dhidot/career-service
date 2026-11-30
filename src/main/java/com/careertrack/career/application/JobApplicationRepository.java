@@ -1,8 +1,15 @@
 package com.careertrack.career.application;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.Instant;
 
 import java.util.Locale;
 import java.util.Optional;
@@ -17,6 +24,23 @@ public interface JobApplicationRepository
         extends JpaRepository<JobApplication, UUID>, JpaSpecificationExecutor<JobApplication> {
 
     Optional<JobApplication> findByIdAndOwnerUserId(UUID id, UUID ownerUserId);
+
+    /**
+     * Same lookup with SELECT ... FOR UPDATE. Step changes lock the parent
+     * row, so concurrent step requests on one application run one after
+     * another (step limit and positions stay consistent).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from JobApplication a where a.id = :id and a.ownerUserId = :owner")
+    Optional<JobApplication> findForUpdate(@Param("id") UUID id, @Param("owner") UUID owner);
+
+    /**
+     * Marks activity without bumping the optimistic-lock version: a step
+     * change must not make the detail page's next status change a 409.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("update JobApplication a set a.updatedAt = :now where a.id = :id")
+    void touch(@Param("id") UUID id, @Param("now") Instant now);
 
     // ------------------------------------------------------------------
     // Filters for the list endpoint. Predicates are only added when a

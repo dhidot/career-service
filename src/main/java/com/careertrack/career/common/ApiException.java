@@ -21,6 +21,10 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.NOT_FOUND, "Application not found");
     }
 
+    public static ApiException stepNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "Step not found");
+    }
+
     public static ApiException staleVersion() {
         return new ApiException(HttpStatus.CONFLICT,
                 "This application was changed elsewhere. Reload and try again.");

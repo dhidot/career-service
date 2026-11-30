@@ -56,8 +56,15 @@ Port default **8083**.
 | PUT | `/api/career/applications/{id}` | Ganti semua field yang bisa diedit. Wajib `version`. |
 | PATCH | `/api/career/applications/{id}/status` | Ubah status utama. Wajib `version`. Status apa pun boleh diikuti status apa pun. |
 | POST | `/api/career/applications/{id}/archive` | `{"version":n,"archived":true|false}` |
-| GET | `/api/career/applications/{id}/timeline` | Riwayat (terbaru dulu): `CREATED`, `UPDATED`, `STATUS_CHANGED`, `ARCHIVED`, `UNARCHIVED` |
+| GET | `/api/career/applications/{id}/timeline` | Riwayat (terbaru dulu): `CREATED`, `UPDATED`, `STATUS_CHANGED`, `ARCHIVED`, `UNARCHIVED`, plus event tahapan |
+| GET | `/api/career/applications/{id}/steps` | Tahapan custom, urut sesuai `position` |
+| POST | `/api/career/applications/{id}/steps` | Tambah tahap di akhir. `state` default `PENDING`. Maksimal 30 per lamaran. |
+| PUT | `/api/career/applications/{id}/steps/{stepId}` | Ganti field tahap (`name`, `state`, `scheduledAt`, `location`, `note`). Wajib `version`. |
+| DELETE | `/api/career/applications/{id}/steps/{stepId}?version=n` | Hapus tahap |
+| PUT | `/api/career/applications/{id}/steps/order` | `{"stepIds":[...]}` berisi **semua** tahap dalam urutan baru. Daftar yang tidak lengkap atau basi dibalas 409. |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
+
+State tahap: `PENDING`, `IN_PROGRESS`, `PASSED`, `FAILED`, `SKIPPED`. Tahapan **tidak pernah** mengubah status utama lamaran, dan tidak menaikkan `version` lamaran (hanya `updatedAt`). Riwayat mencatat `STEP_ADDED`, `STEP_UPDATED`, `STEP_STATE_CHANGED`, `STEP_REMOVED`, `STEPS_REORDERED` dengan nama tahap saat kejadian.
 
 Aturan umum:
 - Lamaran milik user lain dibalas **404**, sama seperti yang tidak ada.

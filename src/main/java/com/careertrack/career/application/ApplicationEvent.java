@@ -25,7 +25,12 @@ public class ApplicationEvent {
         UPDATED,
         STATUS_CHANGED,
         ARCHIVED,
-        UNARCHIVED
+        UNARCHIVED,
+        STEP_ADDED,
+        STEP_UPDATED,
+        STEP_STATE_CHANGED,
+        STEP_REMOVED,
+        STEPS_REORDERED
     }
 
     @Id
@@ -52,6 +57,21 @@ public class ApplicationEvent {
     @Column(name = "occurred_at", nullable = false, updatable = false)
     private Instant occurredAt;
 
+    @Column(name = "step_id", updatable = false)
+    private UUID stepId;
+
+    /** Snapshot: stays readable after the step is renamed or removed. */
+    @Column(name = "step_name", length = 100, updatable = false)
+    private String stepName;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "from_step_state", length = 16, updatable = false)
+    private StepState fromStepState;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "to_step_state", length = 16, updatable = false)
+    private StepState toStepState;
+
     static ApplicationEvent of(JobApplication application, Type type,
                                ApplicationStatus from, ApplicationStatus to, Instant at) {
         ApplicationEvent e = new ApplicationEvent();
@@ -62,6 +82,18 @@ public class ApplicationEvent {
         e.fromStatus = from;
         e.toStatus = to;
         e.occurredAt = at;
+        return e;
+    }
+
+    static ApplicationEvent ofStep(JobApplication application, Type type, ApplicationStep step,
+                                   StepState from, StepState to, Instant at) {
+        ApplicationEvent e = of(application, type, null, null, at);
+        if (step != null) {
+            e.stepId = step.getId();
+            e.stepName = step.getName();
+        }
+        e.fromStepState = from;
+        e.toStepState = to;
         return e;
     }
 }
