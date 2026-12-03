@@ -47,6 +47,16 @@ public class ApplicationStepController {
         return new ApiResponse<>("201", "Created", StepResponse.from(service.add(user(jwt), applicationId, body)));
     }
 
+    /** Appends a copy of a step template; returns all steps. */
+    @PostMapping("/from-template")
+    public ApiResponse<List<StepResponse>> applyTemplate(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID applicationId,
+            @Valid @RequestBody StepTemplateRequests.Apply body
+    ) {
+        return ApiResponse.ok(toResponses(service.applyTemplate(user(jwt), applicationId, body.templateId())));
+    }
+
     /** Declared before /{stepId} for readability; "order" is not a UUID anyway. */
     @PutMapping("/order")
     public ApiResponse<List<StepResponse>> reorder(

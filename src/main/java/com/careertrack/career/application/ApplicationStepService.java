@@ -35,6 +35,7 @@ public class ApplicationStepService {
     private final JobApplicationRepository applications;
     private final ApplicationStepRepository steps;
     private final ApplicationEventRepository events;
+    private final StepTemplateRepository templates;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -59,6 +60,35 @@ public class ApplicationStepService {
                 null, step.getState(), now));
         applications.touch(applicationId, now);
         return step;
+    }
+
+    /**
+     * Appends a copy of the template's steps, all or nothing. Later changes
+     * to the template do not reach this application.
+     */
+    @Transactional
+    public List<ApplicationStep> applyTemplate(UUID owner, UUID applicationId, UUID templateId) {
+        JobApplication application = lock(owner, applicationId);
+        StepTemplate template = templates.findByIdAndOwnerUserId(templateId, owner)
+                .orElseThrow(ApiException::templateNotFound);
+        List<ApplicationStep> current = steps.findByApplicationIdAndOwnerUserIdOrderByPositionAsc(applicationId, owner);
+        List<String> names = template.getStepNames();
+        if (current.size() + names.size() > MAX_STEPS) {
+            throw ApiException.badRequest("An application can have at most " + MAX_STEPS + " steps");
+        }
+
+        int position = current.isEmpty() ? 0 : current.getLast().getPosition() + 1;
+        Instant now = clock.instant();
+        for (int i = 0; i < names.size(); i++) {
+            ApplicationStep.Details details =
+                    new ApplicationStep.Details(names.get(i), StepState.PENDING, null, null, null);
+            ApplicationStep step = steps.save(ApplicationStep.create(application, position + i, details, now));
+            // One microsecond apart, so the timeline keeps the template's order.
+            events.save(ApplicationEvent.ofStep(application, ApplicationEvent.Type.STEP_ADDED, step,
+                    null, StepState.PENDING, now.plusNanos((i + 1) * 1_000L)));
+        }
+        applications.touch(applicationId, now);
+        return steps.findByApplicationIdAndOwnerUserIdOrderByPositionAsc(applicationId, owner);
     }
 
     @Transactional

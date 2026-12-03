@@ -7,6 +7,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
 /** Request bodies. Bean Validation runs before anything touches the DB. */
 public final class ApplicationRequests {
@@ -25,7 +26,9 @@ public final class ApplicationRequests {
             WorkMode workMode,
             /** Defaults to WISHLIST when omitted. */
             ApplicationStatus status,
-            LocalDate appliedAt
+            LocalDate appliedAt,
+            /** Optional: copies this step template into the new application. */
+            UUID templateId
     ) {
         ApplicationDetails details() {
             return ApplicationDetails.normalised(companyName, positionTitle, jobUrl, location, workMode, appliedAt);

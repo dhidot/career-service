@@ -29,6 +29,15 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.NOT_FOUND, "Note not found");
     }
 
+    public static ApiException templateNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "Template not found");
+    }
+
+    public static ApiException staleTemplate() {
+        return new ApiException(HttpStatus.CONFLICT,
+                "This template was changed elsewhere. Reload and try again.");
+    }
+
     public static ApiException staleVersion() {
         return new ApiException(HttpStatus.CONFLICT,
                 "This application was changed elsewhere. Reload and try again.");
