@@ -1,6 +1,6 @@
 # Career Service
 
-`career-service` adalah service inti CareerTrack: menyimpan dan mengelola **lamaran kerja** milik setiap user, beserta tahapan prosesnya (MVP P5) dan nanti catatan, kalender, serta CV (P6). Arah produknya ada di dokumen *CareerTrack — Arah Produk* (`Portfolio/docs/careertrack-arah-produk.md`).
+`career-service` adalah service inti CareerTrack: menyimpan dan mengelola **lamaran kerja** milik setiap user, beserta tahapan prosesnya (MVP P5) dan catatan, dan nanti kalender serta CV (P6). Arah produknya ada di dokumen *CareerTrack — Arah Produk* (`Portfolio/docs/careertrack-arah-produk.md`).
 
 ## Teknologi
 
@@ -63,6 +63,10 @@ Port default **8083**.
 | PUT | `/api/career/applications/{id}/steps/{stepId}` | Ganti field tahap (`name`, `state`, `scheduledAt`, `location`, `note`). Wajib `version`. |
 | DELETE | `/api/career/applications/{id}/steps/{stepId}?version=n` | Hapus tahap |
 | PUT | `/api/career/applications/{id}/steps/order` | `{"stepIds":[...]}` berisi **semua** tahap dalam urutan baru. Daftar yang tidak lengkap atau basi dibalas 409. |
+| GET | `/api/career/applications/{id}/notes` | Catatan, terbaru dulu |
+| POST | `/api/career/applications/{id}/notes` | `{"body":"..."}`. Teks biasa, maksimal 5.000 karakter. Maksimal 100 per lamaran. |
+| PUT | `/api/career/applications/{id}/notes/{noteId}` | Ganti isi. Wajib `version`. |
+| DELETE | `/api/career/applications/{id}/notes/{noteId}?version=n` | Hapus catatan (permanen) |
 | GET | `/api/career/dashboard` | Angka halaman Overview: pipeline per status (aktif), aktif / sedang berjalan / offer, dikirim 7 hari terakhir, response rate, agenda 14 hari ke depan (5 teratas + total), 6 aktivitas terakhir |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
 
@@ -70,11 +74,13 @@ Setiap item daftar dan kartu board membawa `progress` (atau `null` kalau belum a
 
 State tahap: `PENDING`, `IN_PROGRESS`, `PASSED`, `FAILED`, `SKIPPED`. Tahapan **tidak pernah** mengubah status utama lamaran, dan tidak menaikkan `version` lamaran (hanya `updatedAt`). Riwayat mencatat `STEP_ADDED`, `STEP_UPDATED`, `STEP_STATE_CHANGED`, `STEP_REMOVED`, `STEPS_REORDERED` dengan nama tahap saat kejadian.
 
+Catatan tidak menulis ke riwayat, tidak mengubah status utama, dan tidak menaikkan `version` lamaran (hanya `updatedAt`).
+
 Aturan umum:
 - Lamaran milik user lain dibalas **404**, sama seperti yang tidak ada.
 - `version` yang sudah basi (diubah dari tab atau device lain) dibalas **409**.
 - Perubahan yang tidak mengubah apa pun tidak membuat event dan tidak menaikkan versi.
-- Perubahan dan event-nya tersimpan dalam **satu transaksi**.
+- Perubahan dan event-nya tersimpan dalam **satu transaksi** (catatan tidak punya event).
 - Input tidak valid dibalas **400**, dengan `data` berisi field yang salah.
 
 Format respons sama dengan Auth Service: `{"code": "200", "message": "...", "data": ...}`.
