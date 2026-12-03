@@ -52,7 +52,7 @@ Port default **8083**.
 |---|---|---|
 | GET | `/api/career/applications?archived=&status=&q=&page=&size=` | Lamaran milik sendiri, aktivitas terbaru dulu. `q` mencari di nama perusahaan/posisi (tidak peka huruf besar-kecil; `%` dan `_` dianggap karakter biasa). `size` maksimal 100. |
 | GET | `/api/career/applications/board?perColumn=50` | Kanban: 7 kolom status (urut), masing-masing `total` + kartu terbaru (maks `perColumn`, 1–100). Tanpa lamaran arsip. |
-| POST | `/api/career/applications` | Buat lamaran. `status` default `WISHLIST`. Pemilik **selalu** dari token. |
+| POST | `/api/career/applications` | Buat lamaran. `status` default `WISHLIST`. `templateId` opsional: langsung menyalin tahap dari template. Pemilik **selalu** dari token. |
 | GET | `/api/career/applications/{id}` | Detail |
 | PUT | `/api/career/applications/{id}` | Ganti semua field yang bisa diedit. Wajib `version`. |
 | PATCH | `/api/career/applications/{id}/status` | Ubah status utama. Wajib `version`. Status apa pun boleh diikuti status apa pun. |
@@ -67,6 +67,11 @@ Port default **8083**.
 | POST | `/api/career/applications/{id}/notes` | `{"body":"..."}`. Teks biasa, maksimal 5.000 karakter. Maksimal 100 per lamaran. |
 | PUT | `/api/career/applications/{id}/notes/{noteId}` | Ganti isi. Wajib `version`. |
 | DELETE | `/api/career/applications/{id}/notes/{noteId}?version=n` | Hapus catatan (permanen) |
+| GET | `/api/career/step-templates` | Template tahapan milik sendiri, urut nama |
+| POST | `/api/career/step-templates` | `{"name":"...","stepNames":["..."]}`. 1–30 tahap, maksimal 20 template. Nama harus unik (huruf besar-kecil dianggap sama). |
+| PUT | `/api/career/step-templates/{id}` | Ganti nama dan semua tahap. Wajib `version`. |
+| DELETE | `/api/career/step-templates/{id}?version=n` | Hapus template. Lamaran tidak berubah. |
+| POST | `/api/career/applications/{id}/steps/from-template` | `{"templateId":"..."}`. Menyalin tahap template ke akhir daftar, semua atau tidak sama sekali. |
 | GET | `/api/career/dashboard` | Angka halaman Overview: pipeline per status (aktif), aktif / sedang berjalan / offer, dikirim 7 hari terakhir, response rate, agenda 14 hari ke depan (5 teratas + total), 6 aktivitas terakhir |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
 

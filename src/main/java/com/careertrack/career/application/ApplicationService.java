@@ -39,6 +39,7 @@ public class ApplicationService {
     private final JobApplicationRepository applications;
     private final ApplicationEventRepository events;
     private final ApplicationStepRepository steps;
+    private final ApplicationStepService stepService;
     private final Clock clock;
 
     static final Sort NEWEST_ACTIVITY = Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.desc("id"));
@@ -125,6 +126,10 @@ public class ApplicationService {
 
         JobApplication application = applications.save(JobApplication.create(owner, details, status, now));
         events.save(ApplicationEvent.of(application, ApplicationEvent.Type.CREATED, null, status, now));
+        if (request.templateId() != null) {
+            // Same transaction: an unknown template creates nothing at all.
+            stepService.applyTemplate(owner, application.getId(), request.templateId());
+        }
         return application;
     }
 
