@@ -30,6 +30,19 @@ public interface DashboardRepository extends Repository<JobApplication, UUID> {
     List<DashboardResponse.UpcomingStep> upcoming(@Param("owner") UUID owner, @Param("from") Instant from,
                                                   @Param("until") Instant until, Pageable limit);
 
+    /** Every scheduled step in the range, whatever its state (calendar). */
+    @Query("""
+            select new com.careertrack.career.application.DashboardResponse$UpcomingStep(
+                a.id, a.companyName, a.positionTitle, s.id, s.name, s.state, s.scheduledAt, s.location)
+            from ApplicationStep s, JobApplication a
+            where s.applicationId = a.id
+              and s.ownerUserId = :owner and a.ownerUserId = :owner
+              and a.archivedAt is null
+              and s.scheduledAt >= :from and s.scheduledAt < :until
+            order by s.scheduledAt asc, s.id asc""")
+    List<DashboardResponse.UpcomingStep> scheduled(@Param("owner") UUID owner, @Param("from") Instant from,
+                                                   @Param("until") Instant until, Pageable limit);
+
     @Query("""
             select count(s) from ApplicationStep s, JobApplication a
             where s.applicationId = a.id
