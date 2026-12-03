@@ -73,6 +73,7 @@ Port default **8083**.
 | DELETE | `/api/career/step-templates/{id}?version=n` | Hapus template. Lamaran tidak berubah. |
 | POST | `/api/career/applications/{id}/steps/from-template` | `{"templateId":"..."}`. Menyalin tahap template ke akhir daftar, semua atau tidak sama sekali. |
 | GET | `/api/career/dashboard` | Angka halaman Overview: pipeline per status (aktif), aktif / sedang berjalan / offer, dikirim 7 hari terakhir, response rate, agenda 14 hari ke depan (5 teratas + total), 6 aktivitas terakhir |
+| GET | `/api/career/calendar?from=&until=` | Tahap berjadwal dari lamaran aktif, paling awal dulu. Waktu format ISO (UTC). `from` ikut, `until` tidak. Rentang maksimal 45 hari, isi maksimal 500 (`truncated` memberi tahu kalau terpotong). |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
 
 Setiap item daftar dan kartu board membawa `progress` (atau `null` kalau belum ada tahap): `kind` (`ACTIVE` = ada tahap berjalan, `NEXT` = menunggu tahap berikutnya, `STOPPED` = ada tahap gagal, `COMPLETE` = semua selesai), `stepName`, `stepIndex`, `done`, `total`. Aturannya sama dengan tracker di web. Ringkasan untuk satu halaman dimuat dengan **satu query**.
