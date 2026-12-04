@@ -30,6 +30,7 @@ Port default **8083**.
 |---|---|---|
 | `DB_URL` | Tidak | Default `jdbc:postgresql://localhost:15433/career_db` |
 | `DB_USERNAME`, `DB_PASSWORD` | Ya | User database |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Tidak | Penyimpanan CV. Isi keempatnya, atau kosongkan semua (fitur CV mati). |
 | `AUTH_JWKS_URI` | Ya di server | Default `http://localhost:8081/.well-known/jwks.json`. Di Docker: `http://auth:8081/.well-known/jwks.json` |
 
 ## Menjalankan secara lokal
@@ -74,6 +75,10 @@ Port default **8083**.
 | POST | `/api/career/applications/{id}/steps/from-template` | `{"templateId":"..."}`. Menyalin tahap template ke akhir daftar, semua atau tidak sama sekali. |
 | GET | `/api/career/dashboard` | Angka halaman Overview: pipeline per status (aktif), aktif / sedang berjalan / offer, dikirim 7 hari terakhir, response rate, agenda 14 hari ke depan (5 teratas + total), 6 aktivitas terakhir |
 | GET | `/api/career/calendar?from=&until=` | Tahap berjadwal dari lamaran aktif, paling awal dulu. Waktu format ISO (UTC). `from` ikut, `until` tidak. Rentang maksimal 45 hari, isi maksimal 500 (`truncated` memberi tahu kalau terpotong). |
+| GET | `/api/career/cv` | Data CV milik sendiri, atau `null` |
+| PUT | `/api/career/cv/file` | Unggah CV, mengganti yang lama. Body: PDF (`application/pdf`), maksimal 2 MB. Header `X-File-Name` opsional (percent-encoded). 5 kali per hari. |
+| GET | `/api/career/cv/file` | Unduh CV. 20 kali per hari. |
+| DELETE | `/api/career/cv?id=` | Hapus CV. `id` harus CV yang terakhir dilihat (kalau tidak, 409). |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
 
 Setiap item daftar dan kartu board membawa `progress` (atau `null` kalau belum ada tahap): `kind` (`ACTIVE` = ada tahap berjalan, `NEXT` = menunggu tahap berikutnya, `STOPPED` = ada tahap gagal, `COMPLETE` = semua selesai), `stepName`, `stepIndex`, `done`, `total`. Aturannya sama dengan tracker di web. Ringkasan untuk satu halaman dimuat dengan **satu query**.
