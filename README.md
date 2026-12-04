@@ -79,6 +79,8 @@ Port default **8083**.
 | PUT | `/api/career/cv/file` | Unggah CV, mengganti yang lama. Body: PDF (`application/pdf`), maksimal 2 MB. Header `X-File-Name` opsional (percent-encoded). 5 kali per hari. |
 | GET | `/api/career/cv/file` | Unduh CV. 20 kali per hari. |
 | DELETE | `/api/career/cv?id=` | Hapus CV. `id` harus CV yang terakhir dilihat (kalau tidak, 409). |
+| GET | `/api/career/cv/draft` | Draf CV builder milik sendiri (`content`, `revision`, `updatedAt`), atau `null` |
+| PUT | `/api/career/cv/draft` | Simpan draf. Body: `{"revision": n, "content": {...}}`. `revision` = 0 untuk simpan pertama, lalu nomor terakhir yang diterima. Nomor basi dibalas 409. Maksimal 64 KB, 2.000 kali per hari. |
 | GET | `/actuator/health` | Publik (liveness/readiness) |
 
 Setiap item daftar dan kartu board membawa `progress` (atau `null` kalau belum ada tahap): `kind` (`ACTIVE` = ada tahap berjalan, `NEXT` = menunggu tahap berikutnya, `STOPPED` = ada tahap gagal, `COMPLETE` = semua selesai), `stepName`, `stepIndex`, `done`, `total`. Aturannya sama dengan tracker di web. Ringkasan untuk satu halaman dimuat dengan **satu query**.
