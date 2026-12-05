@@ -1,0 +1,48 @@
+#!/bin/bash
+# Proves the newest backups can be restored. Run by hand as root, e.g. once a month.
+#
+# For each database: download the newest dump from S3, restore it into a
+# temporary database next to the real one, count the rows of every table,
+# then drop the temporary database. The real databases are never touched.
+set -euo pipefail
+umask 077
+
+: "${BACKUP_BUCKET:?BACKUP_BUCKET is not set}"
+CONTAINER="${BACKUP_CONTAINER:-careertrack-postgres-1}"
+DATABASES="${BACKUP_DATABASES:-auth_db career_db}"
+DIR="$(mktemp -d)"
+TEMP=""
+
+pg() {
+  docker exec -i "$CONTAINER" sh -c "$1 -U \"\$POSTGRES_USER\" $2"
+}
+
+cleanup() {
+  [ -n "$TEMP" ] && pg psql "-q -d postgres -c 'DROP DATABASE IF EXISTS $TEMP'" > /dev/null 2>&1 || true
+  rm -rf "$DIR"
+}
+trap cleanup EXIT
+
+for DB in $DATABASES; do
+  # Names are timestamps, so the last one in the list is the newest.
+  # "aws s3 ls" fails on an empty folder; the check below explains that case.
+  NEWEST="$( (aws s3 ls "s3://$BACKUP_BUCKET/$DB/" || true) | awk '$4 ~ /\.dump$/ {print $4}' | sort | tail -1)"
+  [ -n "$NEWEST" ] || { echo "FAILED: no backup of $DB in s3://$BACKUP_BUCKET/$DB/"; exit 1; }
+  aws s3 cp --only-show-errors "s3://$BACKUP_BUCKET/$DB/$NEWEST" "$DIR/$DB.dump"
+
+  TEMP="restore_check_$DB"
+  pg psql "-q -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS $TEMP' -c 'CREATE DATABASE $TEMP'"
+  # No owners or grants: the roles may not exist where a backup is restored.
+  pg pg_restore "--no-owner --no-acl --exit-on-error -d $TEMP" < "$DIR/$DB.dump"
+
+  echo "== $DB from $NEWEST"
+  pg psql "-d $TEMP -At -F ' ' -v ON_ERROR_STOP=1" <<'SQL'
+SELECT format('%s rows in %s', (xpath('/row/n/text()',
+         query_to_xml(format('SELECT count(*) AS n FROM %I.%I', schemaname, tablename), false, true, '')))[1]::text,
+       tablename)
+FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;
+SQL
+  pg psql "-q -d postgres -c 'DROP DATABASE $TEMP'"
+  TEMP=""
+done
+echo "SUCCESS: every backup restored"
