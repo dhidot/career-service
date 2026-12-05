@@ -1,0 +1,44 @@
+#!/bin/bash
+# Daily database backup to S3. Installed in /usr/local/sbin, run as root by a systemd timer.
+#
+# For each database: dump it, check the dump can be read, then upload it.
+# The server may only add files to the bucket (no delete), and the bucket keeps
+# old versions, so a broken server cannot wipe the backups.
+set -euo pipefail
+umask 077
+
+: "${BACKUP_BUCKET:?BACKUP_BUCKET is not set}"
+CONTAINER="${BACKUP_CONTAINER:-careertrack-postgres-1}"
+DATABASES="${BACKUP_DATABASES:-auth_db career_db}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+DIR="$(mktemp -d)"
+trap 'rm -rf "$DIR"' EXIT
+
+# Runs a Postgres tool inside the container as its admin user (POSTGRES_USER there).
+pg() {
+  docker exec -i "$CONTAINER" sh -c "$1 -U \"\$POSTGRES_USER\" $2"
+}
+
+upload() {
+  aws s3 cp --only-show-errors "$1" "s3://$BACKUP_BUCKET/$2"
+}
+
+size() {
+  stat -c %s "$1" 2>/dev/null || stat -f %z "$1"
+}
+
+# Roles and their rights, without passwords: needed to rebuild the server.
+pg pg_dumpall "--globals-only --no-role-passwords" > "$DIR/globals.sql"
+grep -q 'CREATE ROLE' "$DIR/globals.sql"
+upload "$DIR/globals.sql" "globals/$STAMP.sql"
+
+for DB in $DATABASES; do
+  FILE="$DIR/$DB.dump"
+  pg pg_dump "-Fc $DB" > "$FILE"
+  # A cut-off or empty dump fails here, before anything is uploaded.
+  # grep without -q reads to the end, so pg_restore never stops on a closed pipe.
+  pg pg_restore "--list" < "$FILE" | grep 'TABLE DATA' > /dev/null
+  upload "$FILE" "$DB/$STAMP.dump"
+  echo "uploaded $DB ($(size "$FILE") bytes)"
+done
+echo "SUCCESS: $STAMP"

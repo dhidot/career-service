@@ -102,6 +102,8 @@ Format respons sama dengan Auth Service: `{"code": "200", "message": "...", "dat
 
 File untuk server production ada di [`deploy/`](deploy/): `compose.career.yaml` (tanpa port publik, hanya `127.0.0.1:18083` untuk health check), skrip CD `careertrack-deploy-career` (digest, readiness 3x, rollback otomatis, mode instalasi pertama), dan unit systemd timer. Server mengunduhnya dengan URL yang dikunci ke satu commit. career-service **harus** di belakang gateway, karena hanya gateway yang menerapkan daftar pencabutan token.
 
+Backup database ada di [`deploy/backup/`](deploy/backup/): `careertrack-backup-db` (setiap hari 18.30 UTC lewat timer systemd: dump `auth_db`, `career_db`, dan daftar role tanpa password, dicek bisa dibaca, lalu diunggah ke bucket S3 privat) dan `careertrack-restore-check` (dijalankan manual: memulihkan backup terbaru ke database sementara, menghitung baris tiap tabel, lalu menghapusnya). Server hanya boleh menambah file ke bucket, tidak boleh menghapus. Bucket menyimpan versi lama dan menghapus backup setelah 30 hari.
+
 ## Testing
 
 ```bash
