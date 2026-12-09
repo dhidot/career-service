@@ -133,6 +133,21 @@ public class CvService {
         cleanUp();
     }
 
+    /**
+     * Account deletion: forgets the user's CV and deletes the file now, or on
+     * the next cleanup run if storage does not answer. Safe to call twice.
+     */
+    public void forget(UUID owner) {
+        transactions.executeWithoutResult(tx -> {
+            cvs.lock(owner.toString());
+            cvs.find(owner).ifPresent(cv -> {
+                cvs.addPending(cv.objectKey(), cv.sizeBytes(), clock.instant());
+                cvs.remove(owner);
+            });
+        });
+        cleanUp();
+    }
+
     /** Deletes files nothing points to. Deleting twice is harmless, so no lock is needed. */
     @Scheduled(fixedDelayString = "PT10M", initialDelayString = "PT1M")
     void cleanUp() {
