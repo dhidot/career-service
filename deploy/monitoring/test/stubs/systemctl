@@ -1,0 +1,5 @@
+#!/bin/bash
+case "$*" in
+  *"-p Result"*) cat /fake/backup-result 2>/dev/null || echo success;;
+  *ExecMainExitTimestamp*) cat /fake/backup-ts 2>/dev/null || date -d "-2 hours" "+%a %Y-%m-%d %H:%M:%S UTC";;
+esac
