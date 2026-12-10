@@ -1,0 +1,11 @@
+[Unit]
+Description=CareerTrack server checks and email alerts
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/careertrack-alert.env
+ExecStart=/usr/local/sbin/careertrack-watchdog
+Nice=10
+TimeoutStartSec=2min

@@ -1,0 +1,2 @@
+#!/bin/bash
+cat /fake/kernel 2>/dev/null

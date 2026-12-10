@@ -1,0 +1,16 @@
+#!/bin/bash
+for a in "$@"; do case "$a" in smtp://*) smtp=1;; esac; done
+if [ -n "${smtp:-}" ]; then
+  prev=""; for a in "$@"; do
+    [ "$prev" = "--upload-file" ] && mail="$a"
+    [ "$prev" = "--netrc-file" ] && netrc="$a"
+    prev="$a"; done
+  # The password must not be on the command line.
+  case "$*" in *secret-pass*) echo "PASSWORD ON COMMAND LINE" >> /fake/mails;; esac
+  echo "netrc-perm=$(stat -c %a "$netrc")" >> /fake/mails
+  cat "$mail" >> /fake/mails; echo "=====" >> /fake/mails
+  exit 0
+fi
+url="${@: -1}"; key="$(printf '%s' "$url" | tr -c 'a-z0-9' '_')"
+[ -f "/fake/http/$key" ] && printf '%s' "$(cat /fake/http/$key)" && exit 0
+case "$url" in */api/auth/me) printf 401;; *) printf 200;; esac

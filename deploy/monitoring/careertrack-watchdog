@@ -1,0 +1,208 @@
+#!/bin/bash
+# Checks the CareerTrack server every few minutes and emails when something is wrong.
+# Installed in /usr/local/sbin, run as root by careertrack-watchdog.timer.
+#
+# A problem is only reported after it shows up on two runs in a row, so a
+# container restarting during a deploy does not send an email.
+# Then: one email when it starts, a reminder every REMIND_HOURS, and one
+# email when everything is fine again.
+#
+# Settings come from /etc/careertrack-alert.env (root only):
+#   ALERT_TO, ALERT_FROM, PUBLIC_URL, SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD
+# Run with --test to send one test email and stop.
+set -uo pipefail
+umask 077
+
+STATE_DIR="${WATCHDOG_STATE:-/var/lib/careertrack-watchdog}"
+DEPLOY_STATE="${DEPLOY_STATE:-/var/lib/careertrack-deploy}"
+PROJECT="${COMPOSE_PROJECT:-careertrack}"
+SERVICES="${WATCH_SERVICES:-auth caddy career gateway notification postgres}"
+DISK_MAX_PERCENT="${DISK_MAX_PERCENT:-85}"
+MEM_MIN_MIB="${MEM_MIN_MIB:-150}"
+BACKUP_MAX_HOURS="${BACKUP_MAX_HOURS:-26}"
+CERT_MIN_DAYS="${CERT_MIN_DAYS:-14}"
+REMIND_HOURS="${REMIND_HOURS:-6}"
+
+mkdir -p "$STATE_DIR"
+PROBLEMS=()
+# problem <key> <message>. Keys have no spaces. The key stays the same between runs; the message may
+# hold numbers that change (free RAM, disk use), so runs are compared by key.
+problem() { PROBLEMS+=("$1|$2"); }
+
+# --- Checks. Each one adds a short line in Indonesian when something is wrong.
+
+check_containers() {
+  local svc info
+  for svc in $SERVICES; do
+    info="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+      "$PROJECT-$svc-1" 2>/dev/null)" || { problem "container-$svc" "Container $svc tidak ada."; continue; }
+    case "$info" in
+      "running unhealthy"*) problem "container-$svc" "Container $svc jalan tapi tidak sehat (unhealthy)." ;;
+      running*) ;;
+      *) problem "container-$svc" "Container $svc tidak jalan (status: ${info%% *})." ;;
+    esac
+  done
+}
+
+check_http() {
+  local key="$1" name="$2" url="$3" want="$4" code
+  code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$url")"
+  [ "$code" = "$want" ] || problem "$key" "$name menjawab $code, seharusnya $want ($url)."
+}
+
+check_endpoints() {
+  check_http http-auth "Auth health" "http://127.0.0.1:18081/actuator/health" 200
+  check_http http-gateway "Gateway health" "http://127.0.0.1:18080/actuator/health" 200
+  check_http http-career "Career readiness" "http://127.0.0.1:18083/actuator/health/readiness" 200
+  if [ -n "${PUBLIC_URL:-}" ]; then
+    # Anonymous users are refused, so 401 means Caddy, HTTPS, gateway, and Auth all answer.
+    check_http http-public "API dari internet" "$PUBLIC_URL/api/auth/me" 401
+  fi
+}
+
+check_certificate() {
+  [ -n "${PUBLIC_URL:-}" ] || return 0
+  local host end end_s days
+  host="${PUBLIC_URL#https://}"; host="${host%%/*}"
+  end="$(echo | timeout 10 openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null \
+    | openssl x509 -noout -enddate 2>/dev/null)" || true
+  end="${end#notAfter=}"
+  if [ -z "$end" ]; then
+    problem "cert" "Sertifikat HTTPS $host tidak bisa dibaca."
+    return
+  fi
+  end_s="$(date -d "$end" +%s 2>/dev/null)" || return 0
+  days=$(( (end_s - $(date +%s)) / 86400 ))
+  [ "$days" -ge "$CERT_MIN_DAYS" ] || problem "cert" "Sertifikat HTTPS $host habis dalam $days hari (Caddy gagal memperbarui?)."
+}
+
+check_disk() {
+  local used
+  used="$(df --output=pcent / | tail -1 | tr -dc '0-9')"
+  [ "${used:-0}" -le "$DISK_MAX_PERCENT" ] || problem "disk" "Disk terpakai $used% (batas $DISK_MAX_PERCENT%). Coba: sudo docker image prune -a"
+}
+
+check_memory() {
+  local avail_kib
+  avail_kib="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+  [ $(( avail_kib / 1024 )) -ge "$MEM_MIN_MIB" ] || problem "memory" "RAM tersedia tinggal $(( avail_kib / 1024 )) MiB (batas $MEM_MIN_MIB MiB)."
+  if journalctl -k --since "-10min" --no-pager -q 2>/dev/null | grep -qi "out of memory"; then
+    problem "oom" "Ada proses yang dimatikan karena RAM habis (OOM) dalam 10 menit terakhir."
+  fi
+}
+
+check_backup() {
+  local unit=careertrack-backup-db.service result exit_ts exit_s uptime_s
+  result="$(systemctl show "$unit" -p Result --value 2>/dev/null)"
+  exit_ts="$(systemctl show "$unit" -p ExecMainExitTimestamp --value 2>/dev/null)"
+  if [ -n "$result" ] && [ "$result" != "success" ]; then
+    problem "backup" "Backup database terakhir gagal ($result). Cek: sudo journalctl -u $unit -n 30"
+    return
+  fi
+  if [ -z "$exit_ts" ] || [ "$exit_ts" = "n/a" ]; then
+    # systemd forgets past runs after a reboot. Only complain once a run is overdue.
+    uptime_s="$(cut -d. -f1 /proc/uptime)"
+    [ "$uptime_s" -lt $(( BACKUP_MAX_HOURS * 3600 )) ] || problem "backup" "Backup database belum berjalan dalam $BACKUP_MAX_HOURS jam."
+    return
+  fi
+  exit_s="$(date -d "$exit_ts" +%s 2>/dev/null)" || return 0
+  [ $(( $(date +%s) - exit_s )) -le $(( BACKUP_MAX_HOURS * 3600 )) ] || problem "backup" "Backup database terakhir lebih dari $BACKUP_MAX_HOURS jam yang lalu."
+}
+
+check_deploys() {
+  local file svc
+  for file in "$DEPLOY_STATE"/*-failed-digest; do
+    [ -e "$file" ] || continue
+    svc="$(basename "$file" -failed-digest)"
+    problem "deploy-$svc" "Deploy $svc gagal dan di-rollback; versi baru tidak akan dicoba lagi. Lihat runbook (failed-digest)."
+  done
+}
+
+# --- Email through SES SMTP. The password goes in a temporary netrc file, never on the command line.
+
+send_mail() {
+  local subject="$1" body="$2" dir rc
+  if [ -z "${ALERT_TO:-}" ] || [ -z "${SMTP_HOST:-}" ] || [ -z "${SMTP_USERNAME:-}" ] || [ -z "${SMTP_PASSWORD:-}" ]; then
+    echo "watchdog: email settings missing, cannot send: $subject" >&2
+    return 1
+  fi
+  dir="$(mktemp -d)"
+  printf 'machine %s login %s password %s\n' "$SMTP_HOST" "$SMTP_USERNAME" "$SMTP_PASSWORD" > "$dir/netrc"
+  {
+    printf 'From: CareerTrack Server <%s>\r\n' "$ALERT_FROM"
+    printf 'To: %s\r\n' "$ALERT_TO"
+    printf 'Subject: %s\r\n' "$subject"
+    printf 'Date: %s\r\n' "$(date -R)"
+    printf 'Content-Type: text/plain; charset=UTF-8\r\n\r\n'
+    printf '%s\n' "$body"
+  } > "$dir/mail"
+  curl -s -m 30 --ssl-reqd --url "smtp://$SMTP_HOST:${SMTP_PORT:-587}" \
+    --netrc-file "$dir/netrc" --mail-from "$ALERT_FROM" --mail-rcpt "$ALERT_TO" \
+    --upload-file "$dir/mail"
+  rc=$?
+  rm -rf "$dir"
+  [ "$rc" -eq 0 ] || echo "watchdog: email not sent (curl exit $rc): $subject" >&2
+  return "$rc"
+}
+
+# --- Main
+
+if [ "${1:-}" = "--test" ]; then
+  send_mail "[CareerTrack] Tes alert" "Ini email tes dari penjaga server CareerTrack ($(hostname)).
+Kalau email ini sampai, alert sudah siap." && echo "Test email sent."
+  exit $?
+fi
+
+check_containers
+check_endpoints
+check_certificate
+check_disk
+check_memory
+check_backup
+check_deploys
+
+# Lines are "key|message". keys_of prints the keys, sorted.
+keys_of() { cut -d'|' -f1 | sed '/^$/d' | sort -u; }
+
+now="$(printf '%s\n' "${PROBLEMS[@]+"${PROBLEMS[@]}"}" | sed '/^$/d')"
+now_keys="$(printf '%s\n' "$now" | keys_of)"
+seen_before="$(cat "$STATE_DIR/seen" 2>/dev/null)"
+printf '%s\n' "$now_keys" > "$STATE_DIR/seen"
+
+# Only problems seen on this run and the one before count.
+confirmed_keys="$(comm -12 <(printf '%s\n' "$now_keys") <(printf '%s\n' "$seen_before") | sed '/^$/d')"
+confirmed=""
+if [ -n "$confirmed_keys" ]; then
+  confirmed="$(printf '%s\n' "$now" | grep -F -f <(printf '%s|\n' $confirmed_keys) | cut -d'|' -f2-)"
+fi
+reported="$(cat "$STATE_DIR/reported" 2>/dev/null)"
+last_mail="$(cat "$STATE_DIR/last-mail" 2>/dev/null || echo 0)"
+
+if [ -n "$confirmed" ]; then
+  echo "watchdog: problems:"; printf '  %s\n' "$confirmed"
+  overdue=$(( $(date +%s) - last_mail >= REMIND_HOURS * 3600 ))
+  if [ "$confirmed_keys" != "$reported" ] || [ "$overdue" -eq 1 ]; then
+    count="$(printf '%s\n' "$confirmed" | wc -l | tr -d ' ')"
+    body="Penjaga server CareerTrack ($(hostname)) menemukan $count masalah, $(date -u '+%Y-%m-%d %H:%M UTC'):
+
+$(printf '%s\n' "$confirmed" | sed 's/^/- /')
+
+Masuk lewat Session Manager, lalu cek dengan: dc ps
+Email ini diulang setiap $REMIND_HOURS jam selama masalahnya masih ada."
+    if send_mail "[CareerTrack] $count masalah di server" "$body"; then
+      printf '%s\n' "$confirmed_keys" > "$STATE_DIR/reported"
+      date +%s > "$STATE_DIR/last-mail"
+    fi
+  fi
+elif [ -n "$reported" ] && [ -z "$now_keys" ]; then
+  # Wait for a fully clean run before saying it is fixed.
+  body="Semua pemeriksaan lolos lagi, $(date -u '+%Y-%m-%d %H:%M UTC').
+
+Yang sebelumnya bermasalah: $(printf '%s\n' "$reported" | paste -sd, - | sed 's/,/, /g')."
+  if send_mail "[CareerTrack] Server normal lagi" "$body"; then
+    rm -f "$STATE_DIR/reported" "$STATE_DIR/last-mail"
+  fi
+else
+  echo "watchdog: ok"
+fi
+exit 0
